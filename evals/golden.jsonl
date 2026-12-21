@@ -1,0 +1,5 @@
+{"filename":"python_basics.md","topic":"Python","question":"How are lists and tuples different?","expected_answer":"Lists are ordered and mutable, while tuples are ordered and immutable.","keywords":["lists","tuples","mutable","immutable"]}
+{"filename":"python_basics.md","topic":"Python","question":"How can Python handle exceptions?","expected_answer":"Use try and except to handle exceptions.","keywords":["try","except","exceptions"]}
+{"filename":"sql_basics.md","topic":"SQL","question":"What does a primary key do?","expected_answer":"A primary key uniquely identifies each row in a table.","keywords":["primary","key","uniquely","row"]}
+{"filename":"sql_basics.md","topic":"SQL","question":"Why use a parameterized query?","expected_answer":"Parameterized queries separate user values from SQL instructions.","keywords":["parameterized","queries","values","instructions"]}
+{"filename":"http_basics.md","topic":"HTTP","question":"What do HTTP status code groups 4xx and 5xx mean?","expected_answer":"4xx indicates a client-side error and 5xx indicates a server-side error.","keywords":["client-side","server-side","error"]}
