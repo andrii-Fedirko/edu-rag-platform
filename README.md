@@ -14,7 +14,7 @@ Copy-Item .env.example .env
 uvicorn app.main:app --reload
 ```
 
-Для локального безпечного запуску лишіть `LLM_PROVIDER=mock`. Щоб використовувати Ollama, встановіть Ollama, завантажте `qwen3:4b-instruct` та `embeddinggemma`, а в `.env` задайте `LLM_PROVIDER=ollama`. Для OpenAI вкажіть `LLM_PROVIDER=openai` та `OPENAI_API_KEY`. PostgreSQL підтримується через `DATABASE_URL`, наприклад `postgresql://user:password@localhost:5432/learning`.
+Для локального безпечного запуску лишіть `LLM_PROVIDER=mock`. Щоб використовувати Ollama, встановіть Ollama, завантажте `qwen3:4b-instruct` та `embeddinggemma:latest`, а в `.env` задайте `LLM_PROVIDER=ollama`. Таймаут HTTP-запитів налаштовується через `OLLAMA_TIMEOUT_SEC` (типово 120 секунд). Для OpenAI вкажіть `LLM_PROVIDER=openai` та `OPENAI_API_KEY`. PostgreSQL підтримується через `DATABASE_URL`, наприклад `postgresql://user:password@localhost:5432/learning`.
 
 API-документація доступна на `http://localhost:8000/docs`. Приклад завантаження документа:
 
@@ -32,6 +32,8 @@ docker compose up --build
 ```
 
 Сервіс API публікується на `http://localhost:8000`; томи зберігають дані у `data/` і `chroma_db/`. Стандартний профіль використовує mock-провайдера і не потребує ключів чи GPU.
+
+Для Ollama, запущеної на хості, задайте `LLM_PROVIDER=ollama` у `.env`. Compose передає API URL `http://host.docker.internal:11434`; окрема ChromaDB-колекція створюється для кожної embedding-моделі, щоб не змішувати вектори різної розмірності.
 
 ## Архітектура
 

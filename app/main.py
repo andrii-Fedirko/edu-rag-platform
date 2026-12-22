@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from app.agent import evaluate_answer, generate_quiz
 from app.db import Attempt, Quiz, create_db_and_tables, get_db
 from app.guardrails import GuardrailViolation, validate_user_text
+from app.llm import LLMError
 from app.rag import ingest_document, ingest_sample_file
 from app.schemas import (
     EvaluationResponse,
@@ -75,6 +76,8 @@ def ingest(request: IngestRequest, db: Session = Depends(get_db)):
         return result
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except LLMError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -91,6 +94,8 @@ def quiz_generate(request: QuizGenerateRequest, db: Session = Depends(get_db)):
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except LLMError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
@@ -98,6 +103,8 @@ def quiz_generate(request: QuizGenerateRequest, db: Session = Depends(get_db)):
 @app.post("/quiz/evaluate", response_model=EvaluationResponse)
 def quiz_evaluate(request: QuizEvaluateRequest, db: Session = Depends(get_db)):
     try:
+        if not request.student_answer.strip():
+            raise HTTPException(status_code=422, detail="student_answer must not be empty")
         question = validate_user_text(request.question, field_name="question")
         student_answer = validate_user_text(request.student_answer, field_name="student_answer")
         topic = validate_user_text(request.topic, field_name="topic")
@@ -113,9 +120,13 @@ def quiz_evaluate(request: QuizEvaluateRequest, db: Session = Depends(get_db)):
         )
         db.commit()
         return result
+    except HTTPException:
+        raise
     except GuardrailViolation as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except LookupError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except LLMError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc

@@ -13,11 +13,22 @@ _client = None
 _collection = None
 
 
+def _collection_name() -> str:
+    if settings.llm_provider == "mock":
+        return "learning_notes_v2"
+    if settings.llm_provider == "ollama":
+        model = settings.ollama_embed_model
+    else:
+        model = settings.openai_embed_model
+    model_slug = re.sub(r"[^a-zA-Z0-9_-]", "_", model)[:40].strip("_")
+    return f"learning_notes_{settings.llm_provider}_{model_slug}"
+
+
 def _get_collection():
     global _client, _collection
     if _collection is None:
         _client = chromadb.PersistentClient(path=settings.chroma_dir)
-        _collection = _client.get_or_create_collection("learning_notes_v2")
+        _collection = _client.get_or_create_collection(_collection_name())
         if _collection.count() == 0:
             try:
                 legacy = _client.get_collection("learning_notes")

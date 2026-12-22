@@ -1,9 +1,11 @@
 import hashlib
 import json
+import math
 import re
 from typing import Any
 
 import httpx
+from pydantic import BaseModel, ValidationError
 
 from app.config import settings
 
@@ -13,7 +15,7 @@ class LLMError(RuntimeError):
 
 
 def _mock_result(task: str, payload: dict[str, Any]) -> dict[str, Any]:
-    chunks = payload.get("chunks", [])
+    chunks = payload.get("retrieved_chunks", [])
     citations = [
         {"chunk_id": chunk["chunk_id"], "source": chunk["source"], "quote": chunk["text"][:220]}
         for chunk in chunks[:2]
@@ -48,20 +50,44 @@ def _mock_result(task: str, payload: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def generate_json(task: str, payload: dict[str, Any], system_prompt: str) -> dict[str, Any]:
+def _validate_result(result: Any, schema: type[BaseModel]) -> dict[str, Any]:
+    try:
+        return schema.model_validate(result).model_dump(mode="json")
+    except ValidationError as exc:
+        raise LLMError(f"LLM response does not match {schema.__name__}: {exc}") from exc
+
+
+def _request_error(provider: str, operation: str, exc: httpx.HTTPError) -> LLMError:
+    if isinstance(exc, httpx.TimeoutException):
+        timeout = settings.ollama_timeout_sec if provider.casefold() == "ollama" else 90
+        return LLMError(f"{provider} {operation} request timed out after {timeout} seconds")
+    if isinstance(exc, httpx.HTTPStatusError):
+        detail = exc.response.text[:500]
+        return LLMError(f"{provider} {operation} request failed with HTTP {exc.response.status_code}: {detail}")
+    return LLMError(f"Could not reach {provider} for {operation}: {exc}")
+
+
+def generate_json(
+    task: str,
+    payload: dict[str, Any],
+    system_prompt: str,
+    schema: type[BaseModel],
+) -> dict[str, Any]:
     if settings.llm_provider == "mock":
-        return _mock_result(task, payload)
+        return _validate_result(_mock_result(task, payload), schema)
 
     user_prompt = json.dumps(payload, ensure_ascii=False)
+    provider = settings.llm_provider
     try:
-        with httpx.Client(timeout=90) as client:
-            if settings.llm_provider == "ollama":
+        with httpx.Client(timeout=settings.ollama_timeout_sec if provider == "ollama" else 90) as client:
+            if provider == "ollama":
                 response = client.post(
                     f"{settings.ollama_base_url.rstrip('/')}/api/chat",
                     json={
                         "model": settings.ollama_chat_model,
                         "stream": False,
                         "format": "json",
+                        "options": {"temperature": 0.2},
                         "messages": [
                             {"role": "system", "content": system_prompt},
                             {"role": "user", "content": user_prompt},
@@ -69,7 +95,6 @@ def generate_json(task: str, payload: dict[str, Any], system_prompt: str) -> dic
                     },
                 )
                 response.raise_for_status()
-                content = response.json()["message"]["content"]
             else:
                 if not settings.openai_api_key:
                     raise LLMError("OPENAI_API_KEY is required when LLM_PROVIDER=openai")
@@ -86,27 +111,50 @@ def generate_json(task: str, payload: dict[str, Any], system_prompt: str) -> dic
                     },
                 )
                 response.raise_for_status()
-                content = response.json()["choices"][0]["message"]["content"]
+    except httpx.HTTPError as exc:
+        raise _request_error(provider, "chat", exc) from exc
+
+    try:
+        body = response.json()
+        if provider == "ollama":
+            content = body["message"]["content"]
+        else:
+            content = body["choices"][0]["message"]["content"]
         result = json.loads(content)
-        if not isinstance(result, dict):
-            raise LLMError("LLM response must be a JSON object")
-        return result
-    except (httpx.HTTPError, KeyError, json.JSONDecodeError) as exc:
-        raise LLMError(f"LLM request or structured response failed: {exc}") from exc
+    except (ValueError, KeyError, IndexError, TypeError) as exc:
+        raise LLMError(f"{provider} returned invalid JSON or an invalid chat response: {exc}") from exc
+    if not isinstance(result, dict):
+        raise LLMError("LLM response must be a JSON object")
+    return _validate_result(result, schema)
 
 
 def embed_texts(texts: list[str]) -> list[list[float]]:
     if settings.llm_provider == "ollama":
         try:
-            with httpx.Client(timeout=90) as client:
+            with httpx.Client(timeout=settings.ollama_timeout_sec) as client:
                 response = client.post(
                     f"{settings.ollama_base_url.rstrip('/')}/api/embed",
                     json={"model": settings.ollama_embed_model, "input": texts},
                 )
                 response.raise_for_status()
-                return response.json()["embeddings"]
-        except (httpx.HTTPError, KeyError) as exc:
-            raise LLMError(f"Ollama embedding request failed: {exc}") from exc
+        except httpx.HTTPError as exc:
+            raise _request_error("Ollama", "embedding", exc) from exc
+        try:
+            embeddings = response.json()["embeddings"]
+            if (
+                not isinstance(embeddings, list)
+                or len(embeddings) != len(texts)
+                or any(
+                    not isinstance(vector, list)
+                    or not vector
+                    or any(not isinstance(value, (int, float)) or not math.isfinite(value) for value in vector)
+                    for vector in embeddings
+                )
+            ):
+                raise ValueError("embedding response has an invalid shape or non-finite values")
+            return [[float(value) for value in vector] for vector in embeddings]
+        except (ValueError, KeyError, TypeError) as exc:
+            raise LLMError(f"Ollama returned an invalid embedding response: {exc}") from exc
     if settings.llm_provider == "openai":
         if not settings.openai_api_key:
             raise LLMError("OPENAI_API_KEY is required when LLM_PROVIDER=openai")

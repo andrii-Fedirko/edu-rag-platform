@@ -13,7 +13,8 @@ class Settings(BaseSettings):
     chroma_dir: str = "./chroma_db"
     ollama_base_url: str = "http://localhost:11434"
     ollama_chat_model: str = "qwen3:4b-instruct"
-    ollama_embed_model: str = "embeddinggemma"
+    ollama_embed_model: str = "embeddinggemma:latest"
+    ollama_timeout_sec: int = Field(default=120, ge=1)
     openai_api_key: str = ""
     openai_chat_model: str = "gpt-4o-mini"
     openai_embed_model: str = "text-embedding-3-small"

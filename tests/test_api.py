@@ -13,6 +13,7 @@ atexit.register(shutil.rmtree, _test_data_dir, ignore_errors=True)
 
 from fastapi.testclient import TestClient
 
+from app.agent import evaluate_answer
 from app.db import create_db_and_tables
 from app.main import app
 
@@ -59,6 +60,45 @@ def test_ingest_and_quiz_flow(client):
 def test_ingest_sample_file(client):
     response = client.post("/ingest", json={"title": "Python sample", "filename": "python_basics.md"})
     assert response.status_code == 200
+
+
+def test_evaluate_requires_retrieved_chunks(client, monkeypatch):
+    monkeypatch.setattr("app.agent.retrieve", lambda _query: [])
+    response = client.post(
+        "/quiz/evaluate",
+        json={"topic": "Python", "question": "What is a list?", "student_answer": "A data structure."},
+    )
+    assert response.status_code == 422
+
+
+def test_evaluate_rejects_blank_student_answer(client):
+    response = client.post(
+        "/quiz/evaluate",
+        json={"topic": "Python", "question": "What is a list?", "student_answer": "  "},
+    )
+    assert response.status_code == 422
+
+
+def test_evaluate_prompt_receives_context_and_student_answer(monkeypatch):
+    chunk = {"chunk_id": "chunk-1", "source": "notes.md", "text": "Lists are ordered.", "distance": 0.1}
+    captured = {}
+
+    def fake_generate_json(_task, payload, system_prompt, _schema):
+        captured["payload"] = payload
+        captured["system_prompt"] = system_prompt
+        return {
+            "score": 100,
+            "feedback": "Supported by the notes.",
+            "citations": [{"chunk_id": "chunk-1", "source": "notes.md", "quote": "Lists are ordered."}],
+        }
+
+    monkeypatch.setattr("app.agent.retrieve", lambda _query: [chunk])
+    monkeypatch.setattr("app.agent.generate_json", fake_generate_json)
+    evaluate_answer("What are lists?", "Lists are ordered.", "Python")
+
+    assert captured["payload"]["retrieved_chunks"] == [chunk]
+    assert captured["payload"]["student_answer"] == "Lists are ordered."
+    assert "chunk-1" in captured["system_prompt"]
 
 
 @pytest.mark.parametrize(
